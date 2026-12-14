@@ -1,0 +1,55 @@
+# उधार वही · Marathi udhaar voice agent
+
+A laptop-hosted internship pilot. The shopkeeper speaks Marathi to add customers, record itemized udhaar purchases and repayments, check balances and history, correct an entry, and ask for a monthly statement. The phone shows each proposed write. **जतन करा** is the approval that commits it.
+
+See the [voice implementation phases](VOICE_PLAN.md) for completed milestones and the remaining live pilot checks.
+
+## Run on Windows
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js](https://nodejs.org/en/download). From this folder, run the following in PowerShell.
+
+```powershell
+uv sync --python 3.12 --locked
+npm.cmd ci
+npm.cmd run build
+uv run python seed.py
+uv run uvicorn app:app --host 127.0.0.1 --port 8765
+```
+
+Open [http://localhost:8765](http://localhost:8765). The manual Marathi forms and dashboard work locally with no account or API key. The seed command is safe to repeat. It creates fictional customers and a ₹120 purchase in the preceding calendar month. The ledger file is `data/udhaar.sqlite3`.
+
+Use the language picker in the header to switch to **English**. It changes the dashboard and the reply language for your next voice session. Both languages use the same ledger, with names and items displayed as entered.
+
+## Enable voice
+
+1. Create a LiveKit Cloud Build project and check its remaining inference allowance. Copy `.env.example` to `.env` and set `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`. Keep that file local.
+2. Restart the dashboard. In a second terminal, run `uv run python agent.py dev`.
+3. Open or refresh the dashboard, tap **बोलायला सुरू करा**, and allow the microphone. Wait for the worker to connect before speaking.
+
+The default uses `google/gemini-4-live` through LiveKit Inference. Build has a monthly usage allowance. To try the direct Gemini free tier with the same LiveKit room setup, set `VOICE_PROVIDER=google` and `GOOGLE_API_KEY` in `.env`, then restart the worker. Use invented records for both paths. Disable project observability for the pilot. The worker also starts sessions with recording off. [LiveKit Gemini setup](https://docs.livekit.io/agents/models/realtime/gemini/) · [Build limits](https://docs.livekit.io/deploy/admin/quotas-and-limits/) · [Google unpaid-service terms](https://aistudio.google.com/docs/terms#unpaid-services)
+
+## Try on a phone
+
+Set a strong temporary `PILOT_PASSWORD` in `.env` and restart the dashboard. With a current `cloudflared` installed, run this in a third terminal. Replace the example email with the address the tester can access.
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8765 --allowed-mail tester@example.com
+```
+
+Open the generated HTTPS URL on the phone. After the email check, use username `pilot` and your temporary password. Allow the microphone, and stop the tunnel after the session. The browser requires HTTPS for microphone access from a phone. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) · [Browser microphone requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
+
+## Demo script
+
+1. Say “नवीन ग्राहक मीना जाधव जोडा.” Review the draft and tap **जतन करा**.
+2. Say “सुनील पाटलांच्या खात्यावर अर्धा किलो साखर ४८ रुपये किलो आणि दोन वह्या ३५ रुपये नग लिहा.” Say “गणेश गल्ली” if asked which Sunil Patil. Verify ₹24 + ₹70 = ₹94 before saving.
+3. Say “गणेश गल्लीच्या सुनील पाटलांनी शंभर रुपये दिले.” Save the ₹100 repayment. Ask “आता किती बाकी आहे?” The seeded ₹120 and these entries produce ₹114.
+4. Say “आजच्या खरेदीत वहीची किंमत नगाला तीस रुपये करा.” The corrected purchase is ₹84 and the balance is ₹104. The old ₹94 version remains in **दुरुस्तीचा इतिहास**. Corrections keep the original effective date and customer.
+5. Ask for the current month’s statement and verify the opening and closing balances in the customer’s **महिन्याचा हिशेब** view. Try a missing price or cancel a draft and check that the balance stays the same.
+
+## Verification
+
+```powershell
+uv run python -m unittest discover -s tests -v
+```
+
+FastAPI and the LiveKit worker share the SQLite ledger. The model can read accounts and prepare drafts. The browser approves a specific draft, and SQLite commits the approval and entry together. Repeated approvals return the same receipt. The month view calculates balances from the latest revision of each entry.
