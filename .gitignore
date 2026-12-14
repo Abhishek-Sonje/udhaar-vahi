@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+data/
+node_modules/
+static/voice.bundle.js
