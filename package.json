@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild web/voice.js --bundle --minify --format=esm --outfile=static/voice.bundle.js"
+  },
+  "dependencies": {"livekit-client": "^2.17.0"},
+  "devDependencies": {"esbuild": "^0.25.0"}
+}
