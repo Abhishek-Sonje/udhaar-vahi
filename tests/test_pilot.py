@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 import ledger
 from app import app
-from agent import ShopAgent
+from agent import SAVED_TEXT, ShopAgent, saved_audio
 
 
 def item(name, quantity, price, unit="नग", basis="unit"):
@@ -108,6 +108,14 @@ class PilotTest(unittest.TestCase):
         variants = asyncio.run(agent.find_customer("सुनिल पाटील"))
         self.assertEqual({match["id"] for match in variants}, {first, second})
         self.assertTrue(all(match["spelling_suggestion"] for match in variants))
+
+    def test_both_saved_receipts_have_playable_audio(self):
+        async def duration(language):
+            return sum([frame.duration async for frame in saved_audio(language)])
+
+        for language in SAVED_TEXT:
+            with self.subTest(language=language):
+                self.assertGreater(asyncio.run(duration(language)), 0.2)
 
     def test_gate_and_token_scope(self):
         with TestClient(app, base_url="https://example.test") as remote:
