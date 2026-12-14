@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 load_dotenv()
 INDIA = ZoneInfo("Asia/Kolkata")
 DB = Path(os.getenv("UDHAAR_DB", str(Path(__file__).parent / "data" / "udhaar.sqlite3"))).resolve()
+MARATHI_VOWEL_VARIANTS = str.maketrans("ीूईऊ", "िुइउ")
 
 
 class LedgerError(ValueError):
@@ -119,8 +120,10 @@ def customer(db, customer_id):
     return dict(row)
 
 
-def customers(query=""):
+def customers(query="", *, spelling_variants=False):
     key = name_key(query)
+    if spelling_variants:
+        key = key.translate(MARATHI_VOWEL_VARIANTS)
     with closing(connect()) as db:
         rows = db.execute("""
             SELECT c.id, c.name, c.alias, c.name_key, c.alias_key,
@@ -128,10 +131,13 @@ def customers(query=""):
             FROM customers c LEFT JOIN entries e ON e.customer_id = c.id
             GROUP BY c.id ORDER BY c.name_key, c.alias_key
         """).fetchall()
-    return [
-        {k: row[k] for k in ("id", "name", "alias", "balance")}
-        for row in rows if key in row["name_key"] or key in row["alias_key"]
-    ]
+    def matches(stored):
+        if spelling_variants:
+            stored = stored.translate(MARATHI_VOWEL_VARIANTS)
+        return key in stored
+
+    return [{k: row[k] for k in ("id", "name", "alias", "balance")}
+            for row in rows if matches(row["name_key"]) or matches(row["alias_key"])]
 
 
 def entry_data(row):

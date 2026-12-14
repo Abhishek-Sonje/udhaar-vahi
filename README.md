@@ -23,7 +23,7 @@ Use the language picker in the header to switch to **English**. It changes the d
 ## Enable voice
 
 1. Create a LiveKit Cloud Build project and check its remaining inference allowance. Copy `.env.example` to `.env` and set `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`. Keep that file local.
-2. Restart the dashboard. In a second terminal, run `uv run python agent.py dev`.
+2. Restart the dashboard. In a second terminal, run `uv run python agent.py start`.
 3. Open or refresh the dashboard, tap **बोलायला सुरू करा**, and allow the microphone. Wait for the worker to connect before speaking.
 
 The default uses `google/gemini-4-live` through LiveKit Inference. Build has a monthly usage allowance. To try the direct Gemini free tier with the same LiveKit room setup, set `VOICE_PROVIDER=google` and `GOOGLE_API_KEY` in `.env`, then restart the worker. Use invented records for both paths. Disable project observability for the pilot. The worker also starts sessions with recording off. [LiveKit Gemini setup](https://docs.livekit.io/agents/models/realtime/gemini/) · [Build limits](https://docs.livekit.io/deploy/admin/quotas-and-limits/) · [Google unpaid-service terms](https://aistudio.google.com/docs/terms#unpaid-services)

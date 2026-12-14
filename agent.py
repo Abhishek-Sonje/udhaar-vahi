@@ -9,7 +9,7 @@ from pydantic import BaseModel
 import ledger
 from app import AGENT_NAME
 
-server = AgentServer()
+server = AgentServer(initialize_process_timeout=25.0)
 
 
 class Item(BaseModel):
@@ -22,9 +22,12 @@ class Item(BaseModel):
 
 INSTRUCTIONS = """तू किराणा आणि स्टेशनरी दुकानाच्या उधारीचा मदतनीस आहेस.
 नैसर्गिक, सोप्या मराठीत थोडक्यात बोल. मराठी, हिंदी आणि इंग्रजी मिसळलेली नावे समजून घे.
-ग्राहक शोधण्यासाठी find_customer वापर. नाव जुळले नाही किंवा दोन ग्राहक जुळले तर आधी विचार.
+ग्राहक शोधण्यासाठी find_customer वापर. शक्य असल्यास एकच नाव देवनागरी आणि रोमन लिपीत
+query आणि alternate_spelling मध्ये पाठव. नाव जुळले नाही किंवा दोन ग्राहक जुळले तर वेगळी ओळख विचार.
+spelling_suggestion असलेल्या ग्राहकाची ओळख आधी विचार. ग्राहक सापडला नाही तर नाव किंवा ओळख पुन्हा विचार.
 ग्राहकाचा ID, नोंदीचा ID, आवृत्ती, तारीख, किंमत, एकक किंवा रक्कम बनवू नकोस.
-नवीन ग्राहक जोडायचा आहे का ते आधी स्पष्ट कर. समान नावे असल्यास ग्राहकाची वेगळी ओळख विचार.
+वापरकर्त्याने नवीन ग्राहक जोडायला स्पष्टपणे सांगितल्यावरच add_customer_draft वापर.
+खरेदी किंवा जमा नोंदवताना ग्राहक सापडला नाही तर नवीन ग्राहकाचा मसुदा बनवू नकोस.
 प्रमाण, एकक, किंमत किंवा किंमत प्रति एकक आहे की पूर्ण ओळीची हे अस्पष्ट असल्यास विचार.
 उदा. अर्धा किलो 0.5 kg. वस्तू दोन असल्या तरी एकाच खरेदीत सर्व वस्तू पाठव.
 रक्कम म्हणून रुपयांची दशांश संख्या पाठव. टूलने दिलेली price, total, balance, opening, closing,
@@ -47,8 +50,10 @@ class ShopAgent(Agent):
                 "\nThe rules above describe the ledger workflow. For this session, speak clear, natural English "
                 "for all questions, read-backs, error messages, and statements. Understand English, Marathi, "
                 "and mixed speech. Translate tool errors into English. Preserve stored names and item names. "
-                "When a customer name spoken in English yields no match, try its Marathi spelling before "
-                "asking for clarification. Tell the shopkeeper to tap Save on the screen after the read-back."
+                "Search the same name in both scripts. Ask the shopkeeper to confirm a spelling suggestion "
+                "before preparing any entry. Never assume that "
+                "an unmatched name means the user wants a new customer. Tell the shopkeeper to tap Save "
+                "on the screen after the read-back."
             )
         super().__init__(instructions=instructions)
         self.room = room
@@ -60,9 +65,18 @@ class ShopAgent(Agent):
             return {"error": str(error)}
 
     @function_tool
-    async def find_customer(self, query: str):
-        """Search customer names and aliases. Use a partial name if there is no exact match."""
-        return ledger.customers(query)[:12]
+    async def find_customer(self, query: str, alternate_spelling: str = ""):
+        """Search names and aliases. Supply the same name in Devanagari and Latin when possible.
+        Ask for a distinguishing alias if there are multiple matches. Confirm any spelling suggestion."""
+        queries = [value for value in (query, alternate_spelling) if value.strip()]
+        matches = [match for value in queries for match in ledger.customers(value)]
+        if not matches:
+            matches = [
+                {**match, "spelling_suggestion": True}
+                for value in queries for match in ledger.customers(value, spelling_variants=True)
+            ]
+        unique = {match["id"]: match for match in matches}
+        return list(unique.values())[:12]
 
     @function_tool
     async def read_account(self, customer_id: int, month: str = ""):
@@ -74,7 +88,7 @@ class ShopAgent(Agent):
 
     @function_tool
     async def add_customer_draft(self, name: str, alias: str = ""):
-        """Prepare an approved-on-screen new customer. Alias disambiguates similar names."""
+        """Prepare a new customer only on an explicit request to add one. Never use this to resolve a purchase."""
         return self.draft(kind="customer", name=name, alias=alias)
 
     @function_tool

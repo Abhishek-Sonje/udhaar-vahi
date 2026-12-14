@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import ledger
 from app import app
+from agent import ShopAgent
 
 
 def item(name, quantity, price, unit="नग", basis="unit"):
@@ -95,6 +97,17 @@ class PilotTest(unittest.TestCase):
         ledger.confirm("other-room", current["id"])
         self.assertEqual(self.client.post(f"/api/draft/{stale['id']}/confirm",json={}).status_code,409)
         self.assertEqual(ledger.account(customer_id)["balance"], -900)
+
+    def test_voice_lookup_keeps_both_same_name_customers(self):
+        first = self.user("Sunil Patil")
+        second = self.user("गणेश गल्ली")
+        agent = ShopAgent("lookup-test")
+        matches = asyncio.run(agent.find_customer("Sunil Patil", "सुनील पाटील"))
+        self.assertEqual({match["id"] for match in matches}, {first, second})
+        self.assertEqual(len(matches), 2)
+        variants = asyncio.run(agent.find_customer("सुनिल पाटील"))
+        self.assertEqual({match["id"] for match in variants}, {first, second})
+        self.assertTrue(all(match["spelling_suggestion"] for match in variants))
 
     def test_gate_and_token_scope(self):
         with TestClient(app, base_url="https://example.test") as remote:
