@@ -97,8 +97,9 @@ export function createVoice({request, language, t, status, audio, button, label,
     } catch (error) {
       const failed = room;
       const permission = ["NotAllowedError","PermissionDeniedError"].includes(error.name);
-      if (failed) await end(failed, permission ?
-        "ब्राउझरमध्ये माईकची परवानगी द्या." : "आवाज सेवा जोडली नाही. पुन्हा प्रयत्न करा.");
+      const message = [409,429,503].includes(error.status) ? error.message :
+        permission ? "ब्राउझरमध्ये माईकची परवानगी द्या." : "आवाज सेवा जोडली नाही. पुन्हा प्रयत्न करा.";
+      if (failed) await end(failed, message);
     } finally {
       busy = false;
       button.disabled = false;

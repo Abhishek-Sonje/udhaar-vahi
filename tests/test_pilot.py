@@ -200,13 +200,30 @@ class PilotTest(unittest.TestCase):
                 auth = ("pilot","test-pass")
                 self.assertEqual(remote.get("/",auth=auth).status_code,200)
                 self.assertEqual(remote.post("/api/voice",auth=auth).status_code,415)
-                first = remote.post("/api/voice",auth=auth,json={})
-                second = remote.post("/api/voice",auth=auth,json={"language":"en"})
+                with patch("app.monotonic", return_value=100) as clock:
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        attempts = list(pool.map(lambda _: remote.post("/api/voice",auth=auth,json={}), range(2)))
+                    self.assertEqual(sorted(response.status_code for response in attempts), [200,429])
+                    first = next(response for response in attempts if response.is_success)
+                    self.assertIn("काही सेकंद", next(response for response in attempts if not response.is_success).json()["detail"])
+                    clock.return_value = 104
+                    busy = remote.post("/api/voice",auth=auth,json={"language":"en"})
+                    self.assertEqual(busy.status_code,409)
+                    self.assertIn("already active",busy.json()["detail"])
+                    clock.return_value = 120
+                    with patch("app.voice_room_exists", new_callable=AsyncMock, return_value=True):
+                        self.assertEqual(remote.post("/api/voice",auth=auth,json={}).status_code,409)
+                    clock.return_value = 124
+                    with patch("app.voice_room_exists", new_callable=AsyncMock, side_effect=TimeoutError):
+                        self.assertEqual(remote.post("/api/voice",auth=auth,json={}).status_code,503)
+                    clock.return_value = 128
+                    with patch("app.voice_room_exists", new_callable=AsyncMock, return_value=False):
+                        second = remote.post("/api/voice",auth=auth,json={"language":"en"})
                 self.assertEqual(first.status_code,200,first.text)
                 def claims(response):
                     return jwt.decode(response.json()["token"],credentials["LIVEKIT_API_SECRET"],algorithms=["HS256"])
                 one,two = claims(first),claims(second)
-                self.assertNotEqual(one["video"]["room"],two["video"]["room"])
+                self.assertEqual(one["video"]["room"],two["video"]["room"])
                 self.assertEqual(one["video"]["canPublishSources"],["microphone"])
                 self.assertEqual(one["roomConfig"]["agents"][0]["agentName"],"udhaar-vahi")
                 self.assertEqual(one["roomConfig"]["agents"][0]["metadata"],"mr")

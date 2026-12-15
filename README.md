@@ -32,6 +32,8 @@ After the purchase read-back finishes, say **“हो, नोंदवा”** 
 
 Use **Mute mic** during side conversations. Muting pauses microphone capture while the voice session stays connected. Voice disconnects after two minutes without a ledger action, even if the room is noisy or the agent hears unrelated speech.
 
+Tabs sharing a dashboard room can start one voice session at a time. Token requests have a three-second cooldown. After ending a session, wait for its short-lived join token and LiveKit room to clear before starting again. This limit applies per dashboard room.
+
 ## Try on a phone
 
 Set a strong temporary `PILOT_PASSWORD` in `.env` and restart the dashboard. With a current `cloudflared` installed, run this in a third terminal. Replace the example email with the address the tester can access.

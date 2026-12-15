@@ -1,11 +1,14 @@
+import asyncio
 import base64
 import binascii
 import hmac
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from secrets import token_hex, token_urlsafe
+from time import monotonic
 from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
@@ -22,6 +25,29 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 COOKIE = "udhaar_session"
 SESSION_KEY = token_urlsafe(32).encode()
 AGENT_NAME = "udhaar-vahi"
+VOICE_COOLDOWN_SECONDS = 3
+VOICE_TOKEN_SECONDS = 15
+
+
+@dataclass
+class VoiceSlot:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    next_request: float = 0
+    join_until: float = 0
+    physical_room: str = ""
+
+
+# For multiple processes, use Redis leases keyed by dashboard room and an atomic
+# acquire/check/replace operation, retaining the LiveKit room check before releasing a lease.
+voice_slots: dict[str, VoiceSlot] = {}
+
+VOICE_ERRORS = {
+    "cooldown": ("काही सेकंद थांबा आणि पुन्हा प्रयत्न करा.", "Wait a few seconds, then try again."),
+    "active": ("या खोलीत आवाज सत्र आधीच सुरू आहे किंवा जोडत आहे.",
+               "A voice session is already active or connecting for this room."),
+    "unavailable": ("आवाज सेवा सध्या उपलब्ध नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.",
+                    "Voice is temporarily unavailable. Try again shortly."),
+}
 
 
 @asynccontextmanager
@@ -111,22 +137,51 @@ def config(_room: str = Depends(require_room)):
             "today": ledger.today().isoformat(), "voiceIdleSeconds": VOICE_IDLE_SECONDS}
 
 
+async def voice_room_exists(room):
+    async with api.LiveKitAPI(url=os.environ["LIVEKIT_URL"], api_key=os.environ["LIVEKIT_API_KEY"],
+                            api_secret=os.environ["LIVEKIT_API_SECRET"]) as client:
+        result = await client.room.list_rooms(api.ListRoomsRequest(names=[room]))
+    return any(entry.name == room for entry in result.rooms)
+
+
 @app.post("/api/voice")
-def voice_token(request: VoiceRequest, room: str = Depends(require_room)):
+async def voice_token(request: VoiceRequest, room: str = Depends(require_room)):
+    def message(kind):
+        return VOICE_ERRORS[kind][request.language == "en"]
+
     if not voice_configured():
-        raise HTTPException(503, "LiveKit सध्या जोडलेले नाही.")
-    voice_room = f"{room}-{token_hex(6)}"
-    token = (
-        api.AccessToken()
-        .with_identity("shopkeeper")
-        .with_ttl(timedelta(minutes=15))
-        .with_grants(api.VideoGrants(room_join=True, room=voice_room, can_publish=True,
-                                    can_publish_sources=["microphone"], can_subscribe=True))
-        .with_room_config(api.RoomConfiguration(agents=[
-            api.RoomAgentDispatch(agent_name=AGENT_NAME, metadata=request.language),
-        ]))
-        .to_jwt()
-    )
+        raise HTTPException(503, message("unavailable"))
+    slot = voice_slots.setdefault(room, VoiceSlot())
+    async with slot.lock:
+        now = monotonic()
+        if now < slot.next_request:
+            raise HTTPException(429, message("cooldown"), headers={"Retry-After": str(VOICE_COOLDOWN_SECONDS)})
+        slot.next_request = now + VOICE_COOLDOWN_SECONDS
+        if now < slot.join_until:
+            raise HTTPException(409, message("active"))
+        if slot.physical_room:
+            try:
+                active = await asyncio.wait_for(voice_room_exists(slot.physical_room), timeout=4)
+            except Exception as error:
+                raise HTTPException(503, message("unavailable")) from error
+            finally:
+                slot.next_request = monotonic() + VOICE_COOLDOWN_SECONDS
+            if active:
+                raise HTTPException(409, message("active"))
+        voice_room = f"{room}-voice"
+        token = (
+            api.AccessToken()
+            .with_identity("shopkeeper")
+            .with_ttl(timedelta(seconds=VOICE_TOKEN_SECONDS))
+            .with_grants(api.VideoGrants(room_join=True, room=voice_room, can_publish=True,
+                                        can_publish_sources=["microphone"], can_subscribe=True))
+            .with_room_config(api.RoomConfiguration(empty_timeout=15, departure_timeout=5, agents=[
+                api.RoomAgentDispatch(agent_name=AGENT_NAME, metadata=request.language),
+            ]))
+            .to_jwt()
+        )
+        slot.physical_room = voice_room
+        slot.join_until = monotonic() + VOICE_TOKEN_SECONDS + 2
     return {"serverUrl": os.environ["LIVEKIT_URL"], "token": token}
 
 

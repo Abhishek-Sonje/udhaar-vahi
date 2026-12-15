@@ -31,7 +31,9 @@ async function request(path, payload) {
   const response = await fetch(path, options);
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(t(typeof result?.detail === "string" ? result.detail : "सेवा उपलब्ध नाही. पुन्हा प्रयत्न करा."));
+    const error = new Error(t(typeof result?.detail === "string" ? result.detail : "सेवा उपलब्ध नाही. पुन्हा प्रयत्न करा."));
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
