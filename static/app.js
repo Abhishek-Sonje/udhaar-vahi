@@ -104,7 +104,20 @@ function showDraft(draft) {
 async function refreshDraft() {
   const change = state.change;
   const draft = await request("/api/draft");
-  if (state.change === change && !state.busy) showDraft(draft);
+  if (state.change !== change || state.busy) return;
+  const previous = state.draft;
+  if (previous && previous.id !== draft?.id) {
+    const receipt = await request("/api/draft/" + previous.id + "/receipt");
+    if (state.change !== change || state.busy || state.draft?.id !== previous.id) return;
+    showDraft(draft);
+    if (receipt) {
+      notify("नोंद जतन झाली.");
+      byId("search").value = "";
+      await selectCustomer(receipt.customer.id);
+    }
+  } else {
+    showDraft(draft);
+  }
 }
 
 function recordRow(row, customerId) {

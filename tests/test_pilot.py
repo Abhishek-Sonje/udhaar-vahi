@@ -4,14 +4,15 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import jwt
 from fastapi.testclient import TestClient
 
 import ledger
 from app import app
-from agent import SAVED_TEXT, ShopAgent, saved_audio
+from agent import SAVED_TEXT, Item, ShopAgent, saved_audio
+from voice_approval import PurchaseApproval, readback
 
 
 def item(name, quantity, price, unit="नग", basis="unit"):
@@ -54,6 +55,7 @@ class PilotTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             receipts = list(pool.map(self.save, (sale, sale)))
         self.assertEqual(receipts[0], receipts[1])
+        self.assertEqual(self.client.get(f"/api/draft/{sale['id']}/receipt").json(), receipts[0])
         self.save(self.draft(kind="repayment", customer_id=customer_id, day="2025-11-25", amount="१००"))
         nov = self.client.get(account, params={"month":"2025-11"}).json()
         self.assertEqual((nov["opening"],nov["purchases"],nov["repayments"],nov["closing"]), (12000,9400,10000,11400))
@@ -80,6 +82,7 @@ class PilotTest(unittest.TestCase):
         with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 9001)) as other:
             other.get("/")
             self.assertEqual(other.post(f"/api/draft/{second['id']}/confirm",json={}).status_code,409)
+            self.assertIsNone(other.get(f"/api/draft/{second['id']}/receipt").json())
         self.client.post(f"/api/draft/{second['id']}/cancel",json={})
         self.assertEqual(self.client.post(f"/api/draft/{second['id']}/confirm",json={}).status_code,409)
         expired = self.draft(kind="repayment", customer_id=customer_id, amount="3")
@@ -116,6 +119,75 @@ class PilotTest(unittest.TestCase):
         for language in SAVED_TEXT:
             with self.subTest(language=language):
                 self.assertGreater(asyncio.run(duration(language)), 0.2)
+
+    def test_voice_approval_requires_a_fresh_explicit_reply(self):
+        for language, phrase in (("en", "Yes, save it!"), ("mr", "हो, नोंदवा.")):
+            with self.subTest(language=language):
+                now = [0]
+                gate = PurchaseApproval(language, clock=lambda: now[0])
+                gate.speech_started()
+                gate.arm("new")
+                self.assertIsNone(gate.transcript(phrase, "old"))
+                gate.speech_started()
+                self.assertIsNone(gate.transcript(phrase, "echo"))
+                now[0] = 1
+                gate.speech_started()
+                self.assertIsNone(gate.transcript(phrase, "old"))
+                self.assertEqual(gate.transcript(phrase, "current"), "new")
+                gate.speech_started()
+                self.assertIsNone(gate.transcript(phrase, "repeated"))
+
+    def test_voice_approval_rejects_negation_overlap_and_expiry(self):
+        now = [0]
+        gate = PurchaseApproval("en", clock=lambda: now[0])
+        for transcript in ("yes", "don't save it", "yes, save it tomorrow"):
+            gate.arm("item")
+            now[0] += 1
+            gate.speech_started()
+            self.assertIsNone(gate.transcript(transcript, None))
+        gate.arm("item")
+        now[0] += 1
+        gate.speech_started()
+        gate.speech_started()
+        self.assertIsNone(gate.transcript("Yes, save it", None))
+        gate.arm("item")
+        now[0] += 1
+        gate.speech_started()
+        now[0] += 46
+        self.assertIsNone(gate.transcript("Yes, save it", None))
+
+    def test_scripted_readback_uses_stored_quantity_price_and_total(self):
+        customer_id = self.user()
+        draft = self.draft(kind="purchase", customer_id=customer_id,
+                           items=[item("Notebook", "2", "35"), item("Sugar", "0.5", "48", "kg")])
+        phrase = readback(draft, "en")
+        self.assertIn("Notebook, 2 नग, 35 rupees per नग, line total 70 rupees", phrase)
+        self.assertIn("Sugar, 0.5 kg, 48 rupees per kg, line total 24 rupees", phrase)
+        self.assertIn("Total 94 rupees. If the details are correct, say yes, save it.", phrase)
+
+    def test_purchase_tool_arms_only_after_completed_playback(self):
+        customer_id = self.user()
+        agent = ShopAgent("voice-test", "en")
+        context = Mock()
+        context.update = AsyncMock()
+        with patch("agent.synthesize_readback", new_callable=AsyncMock, return_value=[b"audio"]):
+            draft = asyncio.run(agent.purchase_draft(context, customer_id, [
+                Item(name="Notebook", quantity="2", unit="pieces", price="35", basis="unit"),
+            ]))
+        context.update.assert_awaited_once()
+        self.assertIsNone(agent.approval.draft_id)
+        turn_complete = context.speech_handle.add_done_callback.call_args.args[0]
+        turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
+        self.assertIsNone(agent.approval.draft_id)
+        readback_complete = context.session.say.return_value.add_done_callback.call_args.args[0]
+        readback_complete(Mock(interrupted=True))
+        self.assertIsNone(agent.approval.draft_id)
+        readback_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
+        self.assertEqual(agent.approval.draft_id, draft["id"])
+        agent.approval.disarm()
+        readback_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
+        self.assertIsNone(agent.approval.draft_id)
+        self.assertEqual(ledger.account(customer_id)["balance"],0)
 
     def test_gate_and_token_scope(self):
         with TestClient(app, base_url="https://example.test") as remote:

@@ -159,6 +159,11 @@ def confirm(draft_id: str, room: str = Depends(require_room)):
     return ledger.confirm(room, draft_id)
 
 
+@app.get("/api/draft/{draft_id}/receipt")
+def saved_receipt(draft_id: str, room: str = Depends(require_room)):
+    return ledger.receipt(room, draft_id)
+
+
 @app.post("/api/draft/{draft_id}/cancel")
 def cancel(draft_id: str, room: str = Depends(require_room)):
     ledger.cancel(room, draft_id)
