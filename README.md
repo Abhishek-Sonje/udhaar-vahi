@@ -61,3 +61,12 @@ uv run python -m unittest discover -s tests -v
 ```
 
 FastAPI and the LiveKit worker share the SQLite ledger. The model can read accounts and prepare drafts. The browser approves a specific draft, and SQLite commits the approval and entry together. Repeated approvals return the same receipt. The month view calculates balances from the latest revision of each entry.
+
+## Scaling beyond the pilot
+
+I built this for one shop and a scheduled laptop demo. I left out push updates, a managed database, shop-level accounts and permissions, and usage limits across shops.
+
+- **More open tabs.** The dashboard polls for drafts every second, even when nothing changes. This is the first avoidable source of HTTP load. I’d send draft and receipt updates over server-sent events, then fetch the current state when a tab reconnects.
+- **More concurrent writes.** The app and worker share one SQLite file. WAL helps reads run alongside writes, but writes still queue behind each other. If write contention becomes noticeable or the app runs on multiple hosts, I’d move the ledger to PostgreSQL and keep the atomic, idempotent save flow.
+- **A second shop.** All accounts and entries share one ledger, and there’s no shop ID. Before onboarding another shop, I’d add shop IDs and authenticated shop membership, then scope every read, write, and voice session to the operator’s shop.
+- **More voice use.** Longer sessions and more audio consume more LiveKit and inference allowance. I’d track usage per shop, keep the idle disconnect, and enforce shared concurrency and usage limits before expanding the pilot.
