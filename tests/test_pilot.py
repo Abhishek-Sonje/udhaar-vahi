@@ -179,6 +179,7 @@ class PilotTest(unittest.TestCase):
         turn_complete = context.speech_handle.add_done_callback.call_args.args[0]
         turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
         self.assertIsNone(agent.approval.draft_id)
+        self.assertFalse(context.session.say.call_args.kwargs["add_to_chat_ctx"])
         readback_complete = context.session.say.return_value.add_done_callback.call_args.args[0]
         readback_complete(Mock(interrupted=True))
         self.assertIsNone(agent.approval.draft_id)

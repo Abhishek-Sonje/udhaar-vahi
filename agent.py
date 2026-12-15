@@ -124,7 +124,7 @@ class ShopAgent(Agent):
 
         def after_tool_turn(handle):
             if readback_is_current(handle):
-                speech = context.session.say(text, audio=audio_frames(audio))
+                speech = context.session.say(text, audio=audio_frames(audio), add_to_chat_ctx=False)
                 speech.add_done_callback(arm_after_readback)
 
         def arm_after_readback(handle):
