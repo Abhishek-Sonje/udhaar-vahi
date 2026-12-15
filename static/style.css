@@ -29,6 +29,7 @@ button:disabled{opacity:.6;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #6c8d2b;outline-offset:3px}
 .listen{display:flex;align-items:center;justify-content:center;gap:12px;border:0;border-radius:12px;min-height:56px;padding:9px 18px;background:var(--lime);color:var(--ink);width:100%}
 .listen:hover{background:#e9f4bd}
+.mute{width:100%;margin-top:8px}
 .mic{display:inline-block;width:12px;height:18px;border:2px solid currentColor;border-radius:8px;position:relative;margin-bottom:4px}
 .mic::after{content:"";position:absolute;left:3px;bottom:-6px;height:5px;border-left:2px solid currentColor}
 .columns{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:16px;align-items:start}

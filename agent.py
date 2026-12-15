@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import wave
@@ -7,16 +8,33 @@ from typing import Literal
 from livekit import rtc
 from livekit.agents import Agent, AgentServer, AgentSession, RunContext, cli, function_tool, inference
 from livekit.plugins import google
+from livekit.rtc.participant import PublishDataError
 from pydantic import BaseModel
 
 import ledger
 from app import AGENT_NAME
 from voice_approval import PurchaseApproval, readback
+from voice_idle import LedgerIdle
 
 logger = logging.getLogger(__name__)
 server = AgentServer(initialize_process_timeout=25.0)
 VOICE_ASSETS = Path(__file__).with_name("voice_assets")
 SAVED_TEXT = {"mr": "नोंद जतन झाली.", "en": "Entry saved."}
+LEDGER_SCOPE = {
+    "mr": (
+        "फक्त दुकानाच्या उधारीच्या वहीबद्दल मदत कर. ग्राहक, उधारीची खरेदी, जमा रक्कम, बाकी, "
+        "जुन्या नोंदी, दुरुस्ती, मासिक हिशेब किंवा चालू नोंदीची पुष्टी हेच विषय आहेत. नाव, रक्कम "
+        "किंवा होकार हे चालू नोंदीचे उत्तर असेल तर ते समजून घे. इतर बोलणे, प्रकल्पाची चर्चा, "
+        "कोड वा दस्तऐवज यांबद्दल समजावू नकोस. अशा वेळी फक्त “मी फक्त उधारीच्या वहीबद्दल मदत करू शकतो.” "
+        "असे एक वाक्य बोल आणि कोणतेही टूल वापरू नकोस."
+    ),
+    "en": (
+        "Only help with the shop ledger: customer accounts, credit purchases, repayments, balances, "
+        "past entries, corrections, monthly statements, and replies to a pending ledger question or confirmation. "
+        "Side conversations, project discussion, code, and documentation are out of scope, even if they mention this app. "
+        "For an out-of-scope turn, say only “I can only help with the shop ledger.” and call no tools."
+    ),
+}
 
 
 class Item(BaseModel):
@@ -50,8 +68,8 @@ purchases, repayments ही मूल्ये पैशांत आहेत.
 
 
 class ShopAgent(Agent):
-    def __init__(self, room, language="mr"):
-        instructions = f"{INSTRUCTIONS}\nआजची दुकानाची तारीख {ledger.today().isoformat()}."
+    def __init__(self, room, language="mr", on_ledger_activity=None):
+        instructions = f"{LEDGER_SCOPE[language]}\n{INSTRUCTIONS}\nआजची दुकानाची तारीख {ledger.today().isoformat()}."
         if language == "en":
             instructions += (
                 "\nThe rules above describe the ledger workflow. For this session, speak clear, natural English "
@@ -66,8 +84,14 @@ class ShopAgent(Agent):
         self.room = room
         self.language = language
         self.approval = PurchaseApproval(language)
+        self.on_ledger_activity = on_ledger_activity
+
+    def note_ledger_activity(self):
+        if self.on_ledger_activity:
+            self.on_ledger_activity()
 
     def draft(self, **payload):
+        self.note_ledger_activity()
         try:
             draft = ledger.prepare(self.room, payload)
             self.approval.disarm()
@@ -79,6 +103,7 @@ class ShopAgent(Agent):
     async def find_customer(self, query: str, alternate_spelling: str = ""):
         """Search names and aliases. Supply the same name in Devanagari and Latin when possible.
         Ask for a distinguishing alias if there are multiple matches. Confirm any spelling suggestion."""
+        self.note_ledger_activity()
         queries = [value for value in (query, alternate_spelling) if value.strip()]
         matches = [match for value in queries for match in ledger.customers(value)]
         if not matches:
@@ -92,6 +117,7 @@ class ShopAgent(Agent):
     @function_tool
     async def read_account(self, customer_id: int, month: str = ""):
         """Read outstanding balance, recent entries, or the YYYY-MM statement and its totals."""
+        self.note_ledger_activity()
         try:
             return ledger.account(customer_id, month or None, recent_only=True)
         except ledger.LedgerError as error:
@@ -157,6 +183,7 @@ class ShopAgent(Agent):
         self.approval.disarm()
         current = ledger.pending(self.room)
         if current:
+            self.note_ledger_activity()
             ledger.cancel(self.room, current["id"])
         return {"cancelled": bool(current)}
 
@@ -201,11 +228,30 @@ async def handle_session(ctx):
     await ctx.connect()
     draft_room = ctx.room.name.rsplit("-", 1)[0]
     language = "en" if ctx.job.metadata == "en" else "mr"
-    agent = ShopAgent(draft_room, language)
+    idle = LedgerIdle()
+    activity_notices = set()
+
+    async def notify_client(message):
+        try:
+            await asyncio.wait_for(ctx.room.local_participant.publish_data(
+                message, topic="ledger-session", destination_identities=["shopkeeper"],
+            ), timeout=2)
+        except (TimeoutError, PublishDataError):
+            # The browser also enforces the timeout if a packet is lost.
+            pass
+
+    def note_ledger_activity():
+        if idle.note_activity():
+            notice = asyncio.create_task(notify_client("activity"))
+            activity_notices.add(notice)
+            notice.add_done_callback(activity_notices.discard)
+
+    agent = ShopAgent(draft_room, language, on_ledger_activity=note_ledger_activity)
     announced = set()
 
     def speak_receipt(saved):
         if saved["id"] not in announced:
+            note_ledger_activity()
             session.say(SAVED_TEXT[language], audio=saved_audio(language))
             announced.add(saved["id"])
 
@@ -242,7 +288,28 @@ async def handle_session(ctx):
         speak_receipt(saved)
         return "ok"
 
-    await session.start(room=ctx.room, agent=agent, record=False)
+    async def disconnect_when_idle():
+        await idle.wait()
+        agent.approval.disarm()
+        try:
+            await notify_client("idle")
+        finally:
+            ctx.shutdown(reason="ledger idle timeout")
+
+    idle_task = asyncio.create_task(disconnect_when_idle())
+
+    async def stop_idle_tasks():
+        tasks = [idle_task, *activity_notices]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    ctx.add_shutdown_callback(stop_idle_tasks)
+    try:
+        await session.start(room=ctx.room, agent=agent, record=False)
+    except BaseException:
+        await stop_idle_tasks()
+        raise
 
 
 if __name__ == "__main__":

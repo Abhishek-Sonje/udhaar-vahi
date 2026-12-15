@@ -30,6 +30,8 @@ The default uses `google/gemini-4-live` through LiveKit Inference. Build has a m
 
 After the purchase read-back finishes, say **“हो, नोंदवा”** in Marathi or **“Yes, save it”** in English. The agent reads the customer, quantities, prices, and server-calculated total from the pending draft. It plays a spoken receipt after saving. If the reply arrives too early or the 45-second approval window expires, review the draft and use **Save**. Customer additions, repayments, and corrections still use the on-screen approval. The scripted purchase read-back uses LiveKit Inference text-to-speech, including when Gemini runs through the direct API.
 
+Use **Mute mic** during side conversations. Muting pauses microphone capture while the voice session stays connected. Voice disconnects after two minutes without a ledger action, even if the room is noisy or the agent hears unrelated speech.
+
 ## Try on a phone
 
 Set a strong temporary `PILOT_PASSWORD` in `.env` and restart the dashboard. With a current `cloudflared` installed, run this in a third terminal. Replace the example email with the address the tester can access.

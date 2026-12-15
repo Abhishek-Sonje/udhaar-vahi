@@ -1,77 +1,124 @@
 import {Room, RoomEvent, Track} from "livekit-client";
 
-export function createVoice({request, language, t, status, audio, button, label}) {
+export function createVoice({request, language, t, status, audio, button, label, mute, idleSeconds}) {
   let room = null;
   let busy = false;
-  let generation = 0;
+  let idleTimer;
   const idle = "सुरू करण्यासाठी बटण दाबा.";
+  const idleDisconnect = "उधारीचा हिशेब वापरला नाही, म्हणून आवाज सत्र बंद केले.";
+  const disconnected = "आवाज सेवा तुटली. पुन्हा सुरू करा.";
 
   function display(active, message) {
     label.textContent = t(active ? "बोलणे थांबवा" : "बोलायला सुरू करा");
     status.textContent = t(message);
+    if (!active) mute.hidden = true;
   }
 
   function showListening(activeRoom) {
     const connected = [...activeRoom.remoteParticipants.values()].some((participant) => participant.isAgent);
-    display(true, connected ? "माईक सुरू आहे. तुमची नोंद सांगा." : "मराठी सहाय्यक जोडत आहोत…");
+    const micOn = activeRoom.localParticipant.isMicrophoneEnabled;
+    mute.hidden = false;
+    mute.textContent = t(micOn ? "माईक बंद करा" : "माईक सुरू करा");
+    display(true, !micOn ? "माईक बंद आहे." :
+      connected ? "माईक सुरू आहे. तुमची नोंद सांगा." : "मराठी सहाय्यक जोडत आहोत…");
     if (!activeRoom.canPlaybackAudio) status.append(" ",enableSound(activeRoom));
+  }
+
+  function clearRoom(activeRoom, message) {
+    if (room !== activeRoom) return false;
+    clearTimeout(idleTimer);
+    room = null;
+    audio.replaceChildren();
+    display(false, message);
+    return true;
+  }
+
+  async function end(activeRoom, message) {
+    if (clearRoom(activeRoom, message)) await activeRoom.disconnect().catch(() => {});
+  }
+
+  function resetIdle(activeRoom) {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => end(activeRoom, idleDisconnect), idleSeconds * 1000);
   }
 
   async function toggle() {
     if (busy) return;
-    const attempt = ++generation;
     busy = true;
     button.disabled = true;
     try {
       if (room) {
-        const old = room;
-        room = null;
-        await old.disconnect();
-        audio.replaceChildren();
-        display(false,idle);
+        await end(room, idle);
         return;
       }
       display(false,"आवाज सेवा जोडत आहोत…");
-      const next = new Room();
+      const next = new Room({publishDefaults:{stopMicTrackOnMute:true}});
       room = next;
+      resetIdle(next);
       next.on(RoomEvent.TrackSubscribed, (track) => {
-        if (generation === attempt && track.kind === Track.Kind.Audio) audio.append(track.attach());
+        if (room === next && track.kind === Track.Kind.Audio) audio.append(track.attach());
       });
       next.on(RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((node) => node.remove()));
       const presenceChanged = (participant) => {
         if (room === next && participant.isAgent && !busy) showListening(next);
       };
       next.on(RoomEvent.ParticipantConnected,presenceChanged);
-      next.on(RoomEvent.ParticipantDisconnected,presenceChanged);
+      next.on(RoomEvent.ParticipantDisconnected, (participant) => {
+        if (participant.isAgent) void end(next, disconnected);
+      });
+      next.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        if (room !== next || !participant?.isAgent || topic !== "ledger-session") return;
+        const message = new TextDecoder().decode(payload);
+        if (message === "activity") resetIdle(next);
+        if (message === "idle") void end(next, idleDisconnect);
+      });
       next.on(RoomEvent.AudioPlaybackStatusChanged, () => {
         if (room === next && !next.canPlaybackAudio) {
           status.replaceChildren(t("आवाज ऐकण्यासाठी") + " ", enableSound(next));
         }
       });
-      next.on(RoomEvent.Disconnected, () => {
-        if (room !== next) return;
-        room = null;
-        audio.replaceChildren();
-        display(false,"आवाज सेवा तुटली. पुन्हा सुरू करा.");
-      });
+      next.on(RoomEvent.Disconnected, () => clearRoom(next, disconnected));
       const playback = next.startAudio().catch(() => {});
       const config = await request("/api/voice",{language});
+      if (room !== next) return;
       await next.connect(config.serverUrl,config.token);
+      if (room !== next) {
+        await next.disconnect();
+        return;
+      }
       await playback;
+      if (room !== next) return;
       await next.localParticipant.setMicrophoneEnabled(true);
-      showListening(next);
+      if (room === next) {
+        showListening(next);
+      } else {
+        await next.disconnect();
+      }
     } catch (error) {
       const failed = room;
-      room = null;
-      await failed?.disconnect().catch(() => {});
-      audio.replaceChildren();
       const permission = ["NotAllowedError","PermissionDeniedError"].includes(error.name);
-      display(false, permission ? "ब्राउझरमध्ये माईकची परवानगी द्या." : "आवाज सेवा जोडली नाही. पुन्हा प्रयत्न करा.");
+      if (failed) await end(failed, permission ?
+        "ब्राउझरमध्ये माईकची परवानगी द्या." : "आवाज सेवा जोडली नाही. पुन्हा प्रयत्न करा.");
     } finally {
       busy = false;
       button.disabled = false;
     }
   }
+
+  mute.onclick = async () => {
+    const active = room;
+    if (!active || mute.disabled) return;
+    mute.disabled = true;
+    try {
+      await active.localParticipant.setMicrophoneEnabled(!active.localParticipant.isMicrophoneEnabled);
+      if (room === active) showListening(active);
+      else await active.disconnect();
+    } catch {
+      if (room === active) status.textContent = t("माईक बदलता आला नाही. पुन्हा प्रयत्न करा.");
+    } finally {
+      mute.disabled = false;
+    }
+  };
 
   function enableSound(activeRoom) {
     const play = document.createElement("button");

@@ -337,7 +337,8 @@ async function start() {
   }
   const {createVoice} = await import("/static/voice.bundle.js");
   state.voice = createVoice({request, language, t, status:byId("voice-status"), audio:byId("audio"),
-                            button:byId("voice"), label:byId("voice-label")});
+                            button:byId("voice"), label:byId("voice-label"), mute:byId("mute"),
+                            idleSeconds:config.voiceIdleSeconds});
   setInterval(() => refreshDraft().catch(() => {}),1000);
 }
 

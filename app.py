@@ -15,6 +15,7 @@ from livekit import api
 from pydantic import BaseModel
 
 import ledger
+from voice_idle import VOICE_IDLE_SECONDS
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -107,7 +108,7 @@ class VoiceRequest(BaseModel):
 @app.get("/api/config")
 def config(_room: str = Depends(require_room)):
     return {"voice": voice_configured() and (STATIC / "voice.bundle.js").exists(),
-            "today": ledger.today().isoformat()}
+            "today": ledger.today().isoformat(), "voiceIdleSeconds": VOICE_IDLE_SECONDS}
 
 
 @app.post("/api/voice")
