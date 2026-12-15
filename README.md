@@ -28,7 +28,7 @@ Use the language picker in the header to switch to **English**. It changes the d
 
 The default uses `google/gemini-4-live` through LiveKit Inference. Build has a monthly usage allowance. To try the direct Gemini free tier with the same LiveKit room setup, set `VOICE_PROVIDER=google` and `GOOGLE_API_KEY` in `.env`, then restart the worker. Use invented records for both paths. Disable project observability for the pilot. The worker also starts sessions with recording off. [LiveKit Gemini setup](https://docs.livekit.io/agents/models/realtime/gemini/) · [Build limits](https://docs.livekit.io/deploy/admin/quotas-and-limits/) · [Google unpaid-service terms](https://aistudio.google.com/docs/terms#unpaid-services)
 
-The agent reads the customer, quantities, prices, and server-calculated total from the pending purchase draft. Review the draft and tap **Save** on the dashboard. The agent plays a spoken receipt after saving. The scripted purchase read-back uses LiveKit Inference text-to-speech, including when Gemini runs through the direct API.
+The agent reads the customer, quantities, prices, and server-calculated total from the pending purchase draft. Review the draft and tap **Save** on the dashboard. The agent plays a spoken receipt after saving.
 
 Use **Mute mic** during side conversations. Muting pauses microphone capture while the voice session stays connected. Voice disconnects after two minutes without a ledger action, even if the room is noisy or the agent hears unrelated speech.
 

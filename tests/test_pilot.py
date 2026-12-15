@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import jwt
 from fastapi.testclient import TestClient
@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 import ledger
 from app import app, load_session_key
 from agent import SAVED_TEXT, Item, ShopAgent, saved_audio
-from purchase_readback import readback
 
 
 def item(name, quantity, price, unit="नग", basis="unit"):
@@ -146,36 +145,18 @@ class PilotTest(unittest.TestCase):
             with self.subTest(language=language):
                 self.assertGreater(asyncio.run(duration(language)), 0.2)
 
-    def test_scripted_readback_uses_stored_quantity_price_and_total(self):
-        customer_id = self.user()
-        draft = self.draft(kind="purchase", customer_id=customer_id,
-                           items=[item("Notebook", "2", "35"), item("Sugar", "0.5", "48", "kg")])
-        phrase = readback(draft, "en")
-        self.assertIn("Notebook, 2 नग, 35 rupees per नग, line total 70 rupees", phrase)
-        self.assertIn("Sugar, 0.5 kg, 48 rupees per kg, line total 24 rupees", phrase)
-        self.assertIn("Total 94 rupees. If the details are correct, tap Save on the screen.", phrase)
-
-    def test_purchase_tool_reads_back_a_pending_draft_for_screen_approval(self):
+    def test_purchase_tool_returns_draft_details_for_manual_approval(self):
         customer_id = self.user()
         agent = ShopAgent("voice-test", "en")
-        context = Mock()
-        context.update = AsyncMock()
-        with patch("agent.synthesize_readback", new_callable=AsyncMock, return_value=[b"audio"]):
-            draft = asyncio.run(agent.purchase_draft(context, customer_id, [
-                Item(name="Notebook", quantity="2", unit="pieces", price="35", basis="unit"),
-            ]))
-        context.update.assert_awaited_once()
-        self.assertEqual(draft["confirmation"], "screen_after_readback")
-        turn_complete = context.speech_handle.add_done_callback.call_args.args[0]
-        turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
-        self.assertIn("tap Save on the screen", context.session.say.call_args.args[0])
-        self.assertFalse(context.session.say.call_args.kwargs["add_to_chat_ctx"])
-        self.assertEqual(ledger.pending(agent.room)["id"], draft["id"])
-        self.assertEqual(ledger.account(customer_id)["balance"], 0)
+        draft = asyncio.run(agent.purchase_draft(customer_id, [
+            Item(name="Notebook", quantity="2", unit="pieces", price="35", basis="unit"),
+            Item(name="Sugar", quantity="0.5", unit="kg", price="48", basis="unit"),
+        ]))
 
-        ledger.cancel(agent.room, draft["id"])
-        turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
-        context.session.say.assert_called_once()
+        self.assertEqual(draft, ledger.pending(agent.room))
+        self.assertEqual(draft["customer"]["id"], customer_id)
+        self.assertEqual(draft["total"], 9400)
+        self.assertEqual(ledger.account(customer_id)["balance"], 0)
 
     def test_gate_and_token_scope(self):
         with TestClient(app, base_url="https://example.test") as remote:
