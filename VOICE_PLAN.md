@@ -25,6 +25,6 @@ The tests sent synthetic speech through LiveKit audio in separate Marathi and En
 
 Some attempts needed a fresh connection after LiveKit ping timeouts. The live checks exposed name spelling differences and an inconsistent spoken save message. Voice search now checks both scripts and flags similar Marathi spellings for confirmation. A saved receipt triggers a short fixed audio clip in the selected language. The physical microphone, shop noise, and the shopkeeper’s usual speech are part of Phase 5.
 
-The pilot now also supports spoken approval for dictated purchases. The worker reads the exact draft aloud and accepts a fresh, explicit reply for that same draft. The ledger uses the same atomic save as a tap on the screen. Phase 5 should verify this flow on the shopkeeper’s phone.
+The worker reads the purchase draft aloud and asks the shopkeeper to tap Save. Phase 5 should verify the read-back and on-screen approval on the shopkeeper’s phone.
 
 Commit each working milestone after its gate passes. Keep credentials, pilot conversation recordings, and ledger files local. Include only fictional records in the pilot and record the outcome of any failed acceptance check.

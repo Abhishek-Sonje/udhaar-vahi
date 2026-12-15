@@ -1,6 +1,5 @@
 import asyncio
 import unittest
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from agent import handle_session
@@ -40,7 +39,7 @@ class LedgerIdleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(waits, [120, 75])
         self.assertEqual(now[0], 195)
 
-    async def test_worker_disconnects_even_if_microphone_hears_conversation(self):
+    async def test_worker_disconnects_without_registering_a_transcript_handler(self):
         closed = asyncio.Event()
         session = Mock()
         session.start = AsyncMock()
@@ -66,10 +65,7 @@ class LedgerIdleTest(unittest.IsolatedAsyncioTestCase):
               patch("agent.LedgerIdle", return_value=LedgerIdle(timeout=0.05))):
             await handle_session(ctx)
 
-        handlers["user_state_changed"](SimpleNamespace(new_state="speaking"))
-        handlers["user_input_transcribed"](SimpleNamespace(
-            is_final=True, transcript="Can you explain the project documentation?", item_id="ambient",
-        ))
+        self.assertNotIn("user_input_transcribed", handlers)
         await asyncio.wait_for(closed.wait(), timeout=1)
 
         ctx.room.local_participant.publish_data.assert_awaited_once_with(

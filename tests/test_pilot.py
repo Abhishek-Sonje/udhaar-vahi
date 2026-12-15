@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import ledger
 from app import app, load_session_key
 from agent import SAVED_TEXT, Item, ShopAgent, saved_audio
-from voice_approval import PurchaseApproval, readback
+from purchase_readback import readback
 
 
 def item(name, quantity, price, unit="नग", basis="unit"):
@@ -146,42 +146,6 @@ class PilotTest(unittest.TestCase):
             with self.subTest(language=language):
                 self.assertGreater(asyncio.run(duration(language)), 0.2)
 
-    def test_voice_approval_requires_a_fresh_explicit_reply(self):
-        for language, phrase in (("en", "Yes, save it!"), ("mr", "हो, नोंदवा.")):
-            with self.subTest(language=language):
-                now = [0]
-                gate = PurchaseApproval(language, clock=lambda: now[0])
-                gate.speech_started()
-                gate.arm("new")
-                self.assertIsNone(gate.transcript(phrase, "old"))
-                gate.speech_started()
-                self.assertIsNone(gate.transcript(phrase, "echo"))
-                now[0] = 1
-                gate.speech_started()
-                self.assertIsNone(gate.transcript(phrase, "old"))
-                self.assertEqual(gate.transcript(phrase, "current"), "new")
-                gate.speech_started()
-                self.assertIsNone(gate.transcript(phrase, "repeated"))
-
-    def test_voice_approval_rejects_negation_overlap_and_expiry(self):
-        now = [0]
-        gate = PurchaseApproval("en", clock=lambda: now[0])
-        for transcript in ("yes", "don't save it", "yes, save it tomorrow"):
-            gate.arm("item")
-            now[0] += 1
-            gate.speech_started()
-            self.assertIsNone(gate.transcript(transcript, None))
-        gate.arm("item")
-        now[0] += 1
-        gate.speech_started()
-        gate.speech_started()
-        self.assertIsNone(gate.transcript("Yes, save it", None))
-        gate.arm("item")
-        now[0] += 1
-        gate.speech_started()
-        now[0] += 46
-        self.assertIsNone(gate.transcript("Yes, save it", None))
-
     def test_scripted_readback_uses_stored_quantity_price_and_total(self):
         customer_id = self.user()
         draft = self.draft(kind="purchase", customer_id=customer_id,
@@ -189,9 +153,9 @@ class PilotTest(unittest.TestCase):
         phrase = readback(draft, "en")
         self.assertIn("Notebook, 2 नग, 35 rupees per नग, line total 70 rupees", phrase)
         self.assertIn("Sugar, 0.5 kg, 48 rupees per kg, line total 24 rupees", phrase)
-        self.assertIn("Total 94 rupees. If the details are correct, say yes, save it.", phrase)
+        self.assertIn("Total 94 rupees. If the details are correct, tap Save on the screen.", phrase)
 
-    def test_purchase_tool_arms_only_after_completed_playback(self):
+    def test_purchase_tool_reads_back_a_pending_draft_for_screen_approval(self):
         customer_id = self.user()
         agent = ShopAgent("voice-test", "en")
         context = Mock()
@@ -201,20 +165,17 @@ class PilotTest(unittest.TestCase):
                 Item(name="Notebook", quantity="2", unit="pieces", price="35", basis="unit"),
             ]))
         context.update.assert_awaited_once()
-        self.assertIsNone(agent.approval.draft_id)
+        self.assertEqual(draft["confirmation"], "screen_after_readback")
         turn_complete = context.speech_handle.add_done_callback.call_args.args[0]
         turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
-        self.assertIsNone(agent.approval.draft_id)
+        self.assertIn("tap Save on the screen", context.session.say.call_args.args[0])
         self.assertFalse(context.session.say.call_args.kwargs["add_to_chat_ctx"])
-        readback_complete = context.session.say.return_value.add_done_callback.call_args.args[0]
-        readback_complete(Mock(interrupted=True))
-        self.assertIsNone(agent.approval.draft_id)
-        readback_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
-        self.assertEqual(agent.approval.draft_id, draft["id"])
-        agent.approval.disarm()
-        readback_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
-        self.assertIsNone(agent.approval.draft_id)
-        self.assertEqual(ledger.account(customer_id)["balance"],0)
+        self.assertEqual(ledger.pending(agent.room)["id"], draft["id"])
+        self.assertEqual(ledger.account(customer_id)["balance"], 0)
+
+        ledger.cancel(agent.room, draft["id"])
+        turn_complete(Mock(interrupted=False, exception=Mock(return_value=None)))
+        context.session.say.assert_called_once()
 
     def test_gate_and_token_scope(self):
         with TestClient(app, base_url="https://example.test") as remote:

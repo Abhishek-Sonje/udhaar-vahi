@@ -4,7 +4,6 @@ const english = {
   "बोला, नोंद करा.": "Speak to record.",
   "उधारी, जमा रक्कम आणि जुना हिशेब मराठीत सांगा.": "Record credit purchases and repayments, or look up past entries in English.",
   "“सुनील पाटलांची बाकी किती?”": "“How much does Sunil Patil owe?”",
-  "खरेदीचे तपशील ऐकल्यावर “हो, नोंदवा” म्हणा.": "After the purchase read-back, say “Yes, save it.”",
   "बोलायला सुरू करा": "Start speaking",
   "बोलणे थांबवा": "Stop speaking",
   "माईक बंद करा": "Mute mic",
