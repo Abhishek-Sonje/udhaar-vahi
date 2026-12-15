@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import os
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ import jwt
 from fastapi.testclient import TestClient
 
 import ledger
-from app import app
+from app import app, load_session_key
 from agent import SAVED_TEXT, Item, ShopAgent, saved_audio
 from voice_approval import PurchaseApproval, readback
 
@@ -20,6 +21,31 @@ def item(name, quantity, price, unit="नग", basis="unit"):
 
 
 class PilotTest(unittest.TestCase):
+    def test_startup_prunes_only_old_unposted_drafts(self):
+        customer_id = self.user()
+        expired = self.draft(kind="repayment", customer_id=customer_id, amount="1")
+        recent = self.draft(kind="repayment", customer_id=customer_id, amount="2")
+        saved = self.save(self.draft(kind="repayment", customer_id=customer_id, amount="3"))
+        with ledger.transaction() as db:
+            db.execute("UPDATE drafts SET state='pending', expires=0 WHERE id=?", (expired["id"],))
+            db.execute("UPDATE drafts SET expires=0 WHERE id=?", (saved["id"],))
+            db.execute("INSERT INTO drafts VALUES ('old-cancelled','other','{}',0,'cancelled',NULL)")
+        ledger.initialize()
+        with closing(ledger.connect()) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+            ids = {row[0] for row in db.execute("SELECT id FROM drafts")}
+        self.assertNotIn(expired["id"], ids)
+        self.assertNotIn("old-cancelled", ids)
+        self.assertIn(recent["id"], ids)
+        self.assertIn(saved["id"], ids)
+
+    def test_session_key_is_stable_when_configured(self):
+        with patch.dict(os.environ, {"SESSION_KEY": "test-shared-secret"}):
+            self.assertEqual(load_session_key(), b"test-shared-secret")
+        with patch.dict(os.environ, {"SESSION_KEY": ""}), self.assertLogs("app", level="WARNING"):
+            self.assertNotEqual(load_session_key(), load_session_key())
+
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(ledger, "DB", Path(folder) / "pilot.sqlite3"))

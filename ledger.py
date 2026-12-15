@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 INDIA = ZoneInfo("Asia/Kolkata")
+BUSY_TIMEOUT_MS = 5000
+DRAFT_RETENTION_SECONDS = 24 * 60 * 60
 DB = Path(os.getenv("UDHAAR_DB", str(Path(__file__).parent / "data" / "udhaar.sqlite3"))).resolve()
 MARATHI_VOWEL_VARIANTS = str.maketrans("ीूईऊ", "िुइउ")
 
@@ -93,15 +95,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS pending_room ON drafts(room) WHERE state = 'pe
 
 def connect():
     DB.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB, timeout=5)
+    db = sqlite3.connect(DB, timeout=BUSY_TIMEOUT_MS / 1000)
     db.row_factory = sqlite3.Row
+    db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     db.execute("PRAGMA foreign_keys = ON")
     return db
 
 
 def initialize():
     with closing(connect()) as db:
+        if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+            db.execute("PRAGMA journal_mode = WAL").fetchone()
         db.executescript(SCHEMA)
+        with db:
+            db.execute("DELETE FROM drafts WHERE state IN ('pending', 'cancelled') AND expires < ?",
+                       (time() - DRAFT_RETENTION_SECONDS,))
 
 
 @contextmanager
@@ -238,7 +246,8 @@ def prepare(room, request):
                            day=previous["day"] if previous else day(request.get("day")), previous=previous)
         else:
             raise LedgerError("नोंदीचा प्रकार तपासा.")
-        db.execute("UPDATE drafts SET state='cancelled' WHERE room=? AND state='pending'", (room,))
+        db.execute("UPDATE drafts SET state='cancelled', expires=? WHERE room=? AND state='pending'",
+                   (time(), room))
         draft_id = uuid4().hex
         db.execute("INSERT INTO drafts VALUES (?, ?, ?, ?, 'pending', NULL)",
                    (draft_id, room, json.dumps(payload), time() + 600))
@@ -254,8 +263,8 @@ def pending(room):
 
 def cancel(room, draft_id):
     with transaction() as db:
-        db.execute("UPDATE drafts SET state='cancelled' WHERE room=? AND id=? AND state='pending'",
-                   (room, draft_id))
+        db.execute("UPDATE drafts SET state='cancelled', expires=? WHERE room=? AND id=? AND state='pending'",
+                   (time(), room, draft_id))
 
 
 def confirm(room, draft_id):

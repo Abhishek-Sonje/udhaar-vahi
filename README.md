@@ -34,6 +34,8 @@ Use **Mute mic** during side conversations. Muting pauses microphone capture whi
 
 Tabs sharing a dashboard room can start one voice session at a time. Token requests have a three-second cooldown. After ending a session, wait for its short-lived join token and LiveKit room to clear before starting again. This limit applies per dashboard room.
 
+Set `SESSION_KEY` in `.env` to a long random secret and use the same value on every web worker so dashboard cookies survive restarts. Generate one locally with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"`. SQLite uses WAL and a five-second busy timeout. Startup prunes drafts more than a day past expiration or cancellation and keeps saved receipts.
+
 ## Try on a phone
 
 Set a strong temporary `PILOT_PASSWORD` in `.env` and restart the dashboard. With a current `cloudflared` installed, run this in a third terminal. Replace the example email with the address the tester can access.

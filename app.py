@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -23,7 +24,17 @@ from voice_idle import VOICE_IDLE_SECONDS
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 COOKIE = "udhaar_session"
-SESSION_KEY = token_urlsafe(32).encode()
+def load_session_key():
+    value = os.getenv("SESSION_KEY")
+    if value and value.strip():
+        return value.encode()
+    logging.getLogger(__name__).warning(
+        "SESSION_KEY is unset. Using an ephemeral signing key. Set the same SESSION_KEY on all web workers."
+    )
+    return token_urlsafe(32).encode()
+
+
+SESSION_KEY = load_session_key()
 AGENT_NAME = "udhaar-vahi"
 VOICE_COOLDOWN_SECONDS = 3
 VOICE_TOKEN_SECONDS = 15
